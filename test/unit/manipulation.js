@@ -2436,3 +2436,118 @@ test( "Make sure jQuery.fn.remove can work on elements in documentFragment", 1, 
 
 	equal( fragment.childNodes.length, 0, "div element was removed from documentFragment" );
 });
+
+test( "<option>/<optgroup> HTML isn't parsed inside a <select> wrapper (gh-4647)", function() {
+
+	var div, select,
+		probe = document.createElement("div");
+
+	function nodeNames( nodes ) {
+		return jQuery.map( jQuery.makeArray( nodes ), function( node ) {
+			return node.nodeName.toLowerCase();
+		}).join(",");
+	}
+
+	// Support: IE <=9 only
+	// IE <=9 replaces <option> tags with their contents when inserted outside of
+	// the select element, so the select wrapper is still required there.
+	probe.innerHTML = "<option></option>";
+	if ( !probe.lastChild ) {
+		expect( 1 );
+		ok( true, "<option> needs a <select> wrapper in this browser" );
+		return;
+	}
+
+	expect( 10 );
+
+	// Inside a <select> wrapper a stray </select> closes the wrapper, so the rest of
+	// the markup is parsed outside of it and differently than a sanitizer parsed it.
+	equal( nodeNames( jQuery("<option>a</option></select><b>b</b>") ), "option,b",
+		"jQuery(): option and its sibling are both created" );
+	equal( nodeNames( jQuery("<optgroup label='g'></optgroup></select><b>b</b>") ), "optgroup,b",
+		"jQuery(): optgroup and its sibling are both created" );
+	equal( nodeNames( jQuery.parseHTML("<option>a</option></select><b>b</b>") ), "option,b",
+		"jQuery.parseHTML(): option and its sibling are both created" );
+	equal( nodeNames( jQuery.parseHTML("<optgroup label='g'></optgroup></select><b>b</b>") ), "optgroup,b",
+		"jQuery.parseHTML(): optgroup and its sibling are both created" );
+
+	div = jQuery("<div></div>").appendTo("#qunit-fixture");
+	equal( nodeNames( div.html("<option>a</option></select><b>b</b>")[ 0 ].childNodes ), "option,b",
+		"html(): option and its sibling are both created" );
+	equal( nodeNames( div.empty().append("<optgroup label='g'></optgroup></select><b>b</b>")[ 0 ].childNodes ), "optgroup,b",
+		"append(): optgroup and its sibling are both created" );
+	equal( nodeNames( div.empty().append("<option>a</option></select><b>b</b>")[ 0 ].childNodes ), "option,b",
+		"append(): option and its sibling are both created" );
+
+	// <option>/<optgroup> markup still works where it is meant to go
+	select = jQuery("<select></select>").appendTo("#qunit-fixture");
+	equal( nodeNames( select.append("<option value='1'>1</option><option value='2' selected='selected'>2</option>").children() ), "option,option",
+		"append(): options land in the select" );
+	equal( select.val(), "2", "append(): the selected option is honored" );
+	equal( nodeNames( select.html("<optgroup label='g'><option>3</option></optgroup>").find("optgroup > option") ), "option",
+		"html(): optgroup with an option lands in the select" );
+});
+
+asyncTest( "Sanitized <option>/<optgroup> HTML doesn't get unsanitized (gh-4647)", function() {
+
+	var container, i, j, payload,
+		counter = 0,
+		executed = {},
+		payloads = [],
+		templates = [
+			"<option><style></option></select><img src=url404 onerror=xss(#)></style>",
+			"<optgroup><style></optgroup></select><img src=url404 onerror=xss(#)></style>",
+			"<option><xmp></option></select><img src=url404 onerror=xss(#)></xmp>"
+		],
+		methods = [
+			[ "html", function( html ) {
+				jQuery("<div></div>").appendTo( container ).html( html );
+			} ],
+			[ "append", function( html ) {
+				jQuery("<div></div>").appendTo( container ).append( html );
+			} ],
+			[ "prepend", function( html ) {
+				jQuery("<div></div>").appendTo( container ).prepend( html );
+			} ],
+			[ "before", function( html ) {
+				jQuery("<div></div>").appendTo( container ).before( html );
+			} ],
+			[ "after", function( html ) {
+				jQuery("<div></div>").appendTo( container ).after( html );
+			} ],
+			[ "replaceWith", function( html ) {
+				jQuery("<div></div>").appendTo( container ).replaceWith( html );
+			} ],
+			[ "jQuery", function( html ) {
+				jQuery( html );
+			} ],
+			[ "jQuery.parseHTML", function( html ) {
+				jQuery.parseHTML( html, document );
+			} ]
+		];
+
+	expect( templates.length * methods.length );
+
+	Globals.register("xss");
+	window.xss = function( index ) {
+		executed[ index ] = true;
+	};
+
+	container = jQuery("<div></div>").appendTo("#qunit-fixture");
+
+	for ( i = 0; i < templates.length; i++ ) {
+		for ( j = 0; j < methods.length; j++ ) {
+			payload = templates[ i ].replace( "#", counter );
+			payloads.push( methods[ j ][ 0 ] + "( " + payload + " )" );
+			methods[ j ][ 1 ]( payload );
+			counter++;
+		}
+	}
+
+	setTimeout(function() {
+		for ( i = 0; i < payloads.length; i++ ) {
+			ok( !executed[ i ], "Payload #" + i + " isn't executed: " + payloads[ i ] );
+		}
+		start();
+	}, 1000 );
+});
